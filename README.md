@@ -92,7 +92,18 @@ More detail is in [POSTMORTEMS.md](POSTMORTEMS.md).
 
 Device calibration history lives in a shared [Turso](https://turso.tech) database, which is the single source of truth. A GitHub Actions job (`.github/workflows/snapshot.yml`) runs every 2 hours and writes IBM and IonQ snapshots to it: device status, per-qubit and per-pair errors, single-qubit gate errors, IonQ extras, a compressed raw IBM archive, and a run-health log. Nothing is collected or stored locally.
 
-Tools such as `get_alerts`, `device_history` and `device_on_date`, and the pre-submission drift gate in `submit_job`, read from it. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to enable it. Without them, tools that need history say so, and everything else still works. Your own job records stay local and are never uploaded.
+Tools such as `get_alerts`, `device_history`, `device_on_date`, `device_profile` and `check_chip_identity`, and the pre-submission drift gate in `submit_job`, read from it. Your own job records stay local and are never uploaded.
+
+### Use the shared history (read-only, public)
+
+The history, with data going back to 2022 and a new snapshot every 2 hours, is open to read. Add these two lines to your `.env`. The token is read-only, so it can't change or delete anything:
+
+```
+TURSO_DATABASE_URL=libsql://quantum-device-history-lokesh-2025.aws-us-east-1.turso.io
+TURSO_AUTH_TOKEN=eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicm8iLCJpYXQiOjE3OTU4MjA5NDAsImlkIjoiMDFhMDU1NmUtZmEwMS03OWYwLTllNTYtZjA3ZWQzMDYyMGQ1Iiwia2lkIjoiN3JSb19ycWdLS1ZPbHd6U2RnTzNMWm9UaW9nY2xXQkhzSHlfWG9tWW9UVSIsInJpZCI6ImM4MGFkMDNlLTY5NzctNGY0OS1iMDA4LTNlOTNjNzg3N2I1NiJ9.OOxQnSsnB7-rOGWKG8e4d5D_UOYoBQfKq07XoPkTS7R1hc317lp2xKGHiDTaxBKtzcG1DZvGcqxcrYTWdXGiDw
+```
+
+Your AI assistant can then use the history tools directly. Without these settings, the history tools return nothing, and everything else (live verification, simulation, cost checks) still works from your own IBM and IonQ credentials. If you'd rather keep your own copy, create your own Turso database and run `cloud_snapshot.py` on a schedule with your own credentials.
 
 ## Quick start
 
