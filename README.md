@@ -8,6 +8,8 @@ It runs as an [MCP](https://modelcontextprotocol.io) server, so an AI assistant 
 
 **Built on Qiskit.** Circuits are Qiskit `QuantumCircuit` objects (or OpenQASM), checked and compiled with the Qiskit SDK (Qiskit 2.0+). Supported targets are IBM Quantum and IonQ hardware, plus free local simulation with PennyLane and NVIDIA CUDA-Q.
 
+Looking for the standalone Python library without MCP or AI agents? Install [py-quantum-verifier](https://github.com/Lokesh-2025/py-quantum-verifier) directly via `pip install py-quantum-verifier`.
+
 | | |
 |---|---|
 | **Tools** | 53 |
