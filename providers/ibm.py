@@ -74,6 +74,42 @@ def _run_query(sql: str, params: tuple = ()) -> list:
         return con.execute(sql, params).fetchall()
 
 
+class _QueryConn:
+    """Read-only stand-in for sqlite3.connect(DB_PATH) whose queries go through
+    _run_query(), i.e. Turso first, local db only as a fallback. Lets the
+    history readers below keep their SQL unchanged."""
+
+    class _Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=()):
+        return self._Result(_run_query(sql, tuple(params)))
+
+    def cursor(self):
+        return self
+
+
+def _remote_columns(table: str) -> list:
+    return [r[1] for r in _run_query(f"PRAGMA table_info({table})")]
+
+
+def _query_dicts(sql: str, params: tuple, columns: list) -> list:
+    return [dict(zip(columns, r)) for r in _run_query(sql, params)]
+
+
 def _init_db() -> None:
     with sqlite3.connect(DB_PATH) as con:
         con.execute("""
@@ -546,7 +582,7 @@ def best_qubits_for_reproducibility(device_name: str, n: int = 5, min_history: i
     if "error" in base:
         return base
 
-    with sqlite3.connect(DB_PATH) as con:
+    with _QueryConn() as con:
         history = {}
         rows = con.execute(
             "SELECT qubit_index, value FROM qubit_snapshots "
@@ -669,44 +705,38 @@ def queue_status() -> list:
 
 
 def device_history(device_name: str, days: int = 7) -> dict:
-    """Calibration snapshots over the last N days from this project's own local history."""
-    with sqlite3.connect(DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        rows = con.execute("""
-            SELECT ts, num_qubits, operational, pending_jobs, avg_cx_error, avg_readout_error,
-                   median_t1_us, median_t2_us, qubit_yield_fraction, day_of_week, hour_utc,
-                   processor_family, backend_version, last_calibration_dt, clops_h,
-                   quantum_volume, avg_2q_gate_duration_ns, avg_prob_meas0_prep1, avg_prob_meas1_prep0
-            FROM device_snapshots WHERE name = ? AND ts >= datetime('now', ? || ' days')
-            ORDER BY ts ASC
-        """, (device_name, f"-{days}")).fetchall()
-    return {"device": device_name, "days": days, "snapshots": [dict(r) for r in rows]}
+    """Calibration snapshots over the last N days (shared Turso database; local db only as a fallback)."""
+    cols = ["ts", "num_qubits", "operational", "pending_jobs", "avg_cx_error", "avg_readout_error",
+            "median_t1_us", "median_t2_us", "qubit_yield_fraction", "day_of_week", "hour_utc",
+            "processor_family", "backend_version", "last_calibration_dt", "clops_h",
+            "quantum_volume", "avg_2q_gate_duration_ns", "avg_prob_meas0_prep1", "avg_prob_meas1_prep0"]
+    snapshots = _query_dicts(
+        f"SELECT {', '.join(cols)} FROM device_snapshots "
+        "WHERE name = ? AND ts >= datetime('now', ? || ' days') ORDER BY ts ASC",
+        (device_name, f"-{days}"), cols)
+    return {"device": device_name, "days": days, "snapshots": snapshots}
 
 
 def device_profile(device_name: str) -> dict:
-    """Complete hardware profile from the most recent local snapshot."""
-    with sqlite3.connect(DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        row = con.execute("""
-            SELECT * FROM device_snapshots WHERE name = ? ORDER BY ts DESC LIMIT 1
-        """, (device_name,)).fetchone()
-    if row is None:
+    """Complete hardware profile from the most recent snapshot (shared Turso database)."""
+    rows = _run_query("SELECT * FROM device_snapshots WHERE name = ? ORDER BY ts DESC LIMIT 1", (device_name,))
+    if not rows:
         return {"error": f"No snapshot found for '{device_name}'. Call list_devices first."}
-    return dict(row)
+    cols = _remote_columns("device_snapshots")
+    return dict(zip(cols, rows[0]))
 
 
 def device_on_date(device_name: str, date: str) -> dict:
     """Historical stats for a device on a specific past date."""
-    with sqlite3.connect(DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        rows = con.execute("""
-            SELECT ts, operational, pending_jobs, avg_cx_error, avg_readout_error
-            FROM device_snapshots WHERE name = ? AND date(ts) = ? ORDER BY ts ASC
-        """, (device_name, date)).fetchall()
+    cols = ["ts", "operational", "pending_jobs", "avg_cx_error", "avg_readout_error"]
+    rows = _query_dicts(
+        "SELECT ts, operational, pending_jobs, avg_cx_error, avg_readout_error "
+        "FROM device_snapshots WHERE name = ? AND date(ts) = ? ORDER BY ts ASC",
+        (device_name, date), cols)
     if not rows:
         return {"device": device_name, "date": date, "found": False,
                 "note": "No snapshots found for this device on this date."}
-    snapshots = [dict(r) for r in rows]
+    snapshots = rows
 
     def _avg(field):
         vals = [s[field] for s in snapshots if s[field] is not None]
@@ -1325,7 +1355,7 @@ def audit_calibration_telemetry(device_name: str) -> dict:
     gate already do that) — only whether the numbers describing it look
     like real measurements.
     """
-    with sqlite3.connect(DB_PATH) as con:
+    with _QueryConn() as con:
         cur = con.cursor()
         findings = []
 
@@ -1425,7 +1455,7 @@ def check_chip_identity(device_name: str, compare_days_back: int = 7) -> dict:
     """
     from scipy import stats
 
-    with sqlite3.connect(DB_PATH) as con:
+    with _QueryConn() as con:
         earliest = con.execute(
             "SELECT MIN(vendor_measured_at) FROM qubit_snapshots WHERE device_name = ?",
             (device_name,),
