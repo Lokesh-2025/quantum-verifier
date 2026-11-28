@@ -548,7 +548,8 @@ def best_qubits(device_name: str, n: int = 5) -> dict:
         if len(connected_pairs) < n - 1:
             disconnected_warning = (
                 f"WARNING: the top {n} qubits by score are NOT all connected on "
-                f"{device_name}'s coupling map. Only {len(connected_pairs)} direct links found."
+                f"{device_name}'s coupling map. Only {len(connected_pairs)} direct links found. "
+                "Use best_connected_qubits for a group that is linked together."
             )
     return {
         "device": device_name, "n": n,
@@ -556,6 +557,135 @@ def best_qubits(device_name: str, n: int = 5) -> dict:
         "best_qubits": top_n,
         "connectivity": {"direct_links_between_top_qubits": connected_pairs,
                           "warning": disconnected_warning},
+    }
+
+
+DEAD_LINK_ERROR = 0.5  # a two-qubit gate error at or above this means the coupler is unusable (stored as 1.0)
+
+
+def _grow_connected_region(readout: dict, links: dict, n: int):
+    """Greedy search for n mutually connected qubits with the lowest combined error.
+
+    readout: {qubit: readout_error}; links: {(a, b): two-qubit gate error} for usable links.
+    Starts from every qubit, repeatedly adds the neighbor that adds the least error (its own readout plus the
+    cheapest link joining it to the group), and keeps the cheapest region over all starts. Not guaranteed
+    optimal, but always connected and cheap to compute.
+    """
+    adj = {}
+    for (a, b), err in links.items():
+        adj.setdefault(a, {})[b] = err
+        adj.setdefault(b, {})[a] = err
+    best = None
+    for start in adj:
+        if start not in readout:
+            continue
+        members, cost = {start}, readout[start]
+        while len(members) < n:
+            options = [(readout[nb] + err, nb) for m in members for nb, err in adj[m].items()
+                       if nb not in members and nb in readout]
+            if not options:
+                break
+            add_cost, nb = min(options)
+            members.add(nb)
+            cost += add_cost
+        if len(members) == n and (best is None or cost < best[0]):
+            best = (cost, members)
+    return best
+
+
+def _region_inputs_from_backend(device_name: str):
+    service = _get_service()
+    backend = service.backend(device_name)
+    props = backend.properties()
+    if not props:
+        raise ValueError(f"{device_name} has no calibration data available.")
+    readout = {q: props.readout_error(q) for q in range(backend.num_qubits) if props.readout_error(q) is not None}
+    links = {}
+    for gate in props.gates:
+        if gate.gate in {"cx", "ecr", "cz"} and gate.parameters and len(gate.qubits) == 2:
+            err = gate.parameters[0].value
+            if err < DEAD_LINK_ERROR:
+                key = tuple(sorted(gate.qubits))
+                links[key] = min(err, links.get(key, 1.0))
+    meta = {"source": "live", "calibration_measured_at": str(props.last_update_date.astimezone(timezone.utc))}
+    return readout, links, meta
+
+
+def _latest_complete_poll(table: str, where: str, device_name: str):
+    """Latest polled_at whose row count is at least half the largest recent poll.
+
+    The collector also writes small partial polls between full ones, so the very latest poll can hold only a
+    handful of rows.
+    """
+    polls = _run_query(
+        f"SELECT polled_at, COUNT(*) FROM {table} WHERE device_name = ? AND {where} "
+        "GROUP BY polled_at ORDER BY polled_at DESC LIMIT 12", (device_name,))
+    if not polls:
+        return None
+    biggest = max(c for _, c in polls)
+    return next((t for t, c in polls if c >= biggest / 2), None)
+
+
+def _region_inputs_from_turso(device_name: str):
+    ro_at = _latest_complete_poll("qubit_snapshots", "property_name = 'readout_error'", device_name)
+    pair_at = _latest_complete_poll("pair_snapshots", "property_name = 'gate_error' AND gate_name IN ('cx','ecr','cz')",
+                                    device_name)
+    if not ro_at or not pair_at:
+        raise ValueError(f"No per-qubit/per-pair snapshot data for '{device_name}' in the history database.")
+    ro_rows = _run_query(
+        "SELECT qubit_index, value, vendor_measured_at FROM qubit_snapshots WHERE device_name = ? "
+        "AND property_name = 'readout_error' AND polled_at = ?", (device_name, ro_at))
+    link_rows = _run_query(
+        "SELECT qubit1, qubit2, value FROM pair_snapshots WHERE device_name = ? AND property_name = 'gate_error' "
+        "AND gate_name IN ('cx','ecr','cz') AND polled_at = ?", (device_name, pair_at))
+    readout = {int(q): v for q, v, _ in ro_rows if v is not None}
+    links = {}
+    for a, b, v in link_rows:
+        if v is not None and v < DEAD_LINK_ERROR:
+            key = tuple(sorted((int(a), int(b))))
+            links[key] = min(v, links.get(key, 1.0))
+    meta = {"source": "snapshot", "calibration_measured_at": str(ro_rows[0][2]), "polled_at": str(pair_at)}
+    return readout, links, meta
+
+
+def best_connected_qubits(device_name: str, n: int = 5) -> dict:
+    """Best group of n qubits that are all linked to each other, by combined readout and two-qubit error.
+
+    best_qubits() ranks qubits one by one, so its top picks are often scattered across the chip. This finds a
+    connected region instead, which is what a circuit needs without extra routing. Dead couplers (gate error
+    >= 0.5) are never used. Uses live calibration when IBM_QUANTUM_TOKEN is set, otherwise the latest snapshot
+    from the shared history database. Greedy search from every starting qubit: connected and cheap, not
+    guaranteed to be the global optimum.
+    """
+    if n < 2:
+        return {"error": "n must be at least 2."}
+    meta = None
+    if (_token_override.get() or os.getenv("IBM_QUANTUM_TOKEN")):
+        try:
+            readout, links, meta = _region_inputs_from_backend(device_name)
+        except Exception as e:  # fall through to the shared snapshot, and say so
+            fallback_note = f"live lookup failed ({e}); used the shared snapshot"
+        else:
+            fallback_note = None
+    else:
+        fallback_note = "IBM_QUANTUM_TOKEN not set; used the shared snapshot"
+    if meta is None:
+        try:
+            readout, links, meta = _region_inputs_from_turso(device_name)
+        except Exception as e:
+            return {"error": f"No data available for {device_name}: {e}"}
+    result = _grow_connected_region(readout, links, n)
+    if result is None:
+        return {"error": f"No connected group of {n} qubits found on {device_name} with usable links."}
+    cost, members = result
+    inside = sorted([[a, b, round(err, 5)] for (a, b), err in links.items() if a in members and b in members])
+    return {
+        "device": device_name, "n": n, "qubits": sorted(members),
+        "links_inside_group": inside,
+        "readout_errors": {q: round(readout[q], 5) for q in sorted(members)},
+        "combined_score": round(cost, 5),
+        "scoring": "sum of readout errors + two-qubit error of the cheapest links joining the group (lower = better)",
+        "data": {**meta, "note": fallback_note},
     }
 
 

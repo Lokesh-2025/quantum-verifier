@@ -12,7 +12,7 @@ Looking for the standalone Python library without MCP or AI agents? Install [py-
 
 | | |
 |---|---|
-| **Tools** | 53 |
+| **Tools** | 54 |
 | **Providers** | IBM, IonQ (real hardware) · PennyLane, CUDA-Q (local simulation, no API key) |
 | **Status** | Experimental. Interfaces may change. |
 | **License** | MIT |
@@ -135,7 +135,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 Restart Claude Desktop. For Claude Code: `claude mcp add quantum-verifier -- /absolute/path/to/.venv/bin/python /absolute/path/to/mcp_server.py`.
 
-## Tools (53)
+## Tools (54)
 
 **Verification**
 `verify_experiment` · `falsify_claim` · `find_robust_circuit` · `verify_stabilizer_circuit` · `verify_stabilizer_hardware_result` · `analyze_circuit_gradients` · `diff_compilers` · `find_optimal_backend` · `run_ghz_parity_check` · `run_graph_coloring_search` · `run_hybrid_reduction_loop` · `run_parallel_rail_search` · `correct_for_multiple_comparisons`
@@ -144,7 +144,7 @@ Restart Claude Desktop. For Claude Code: `claude mcp add quantum-verifier -- /ab
 `memory_summary` · `verdict_track_record` · `recommend_tolerance` · `tolerance_v2_disagreement_log` · `shadow_mode_disagreement_log` · `check_taxonomy` · `ibm_sync_memory_for_job` · `ionq_sync_memory_for_job`
 
 **IBM:** devices, calibration, jobs
-`ibm_account_check` · `list_devices` · `get_device_details` · `best_qubits` · `best_qubits_for_reproducibility` · `compare_devices` · `queue_status` · `device_history` · `device_profile` · `device_on_date` · `check_chip_identity` · `audit_calibration_telemetry` · `get_alerts` · `submit_job` · `job_status` · `job_results` · `cancel_job` · `list_jobs` · `estimate_runtime` · `route_job` · `start_repro_experiment` · `repro_score` · `job_analytics`
+`ibm_account_check` · `list_devices` · `get_device_details` · `best_qubits` · `best_connected_qubits` · `best_qubits_for_reproducibility` · `compare_devices` · `queue_status` · `device_history` · `device_profile` · `device_on_date` · `check_chip_identity` · `audit_calibration_telemetry` · `get_alerts` · `submit_job` · `job_status` · `job_results` · `cancel_job` · `list_jobs` · `estimate_runtime` · `route_job` · `start_repro_experiment` · `repro_score` · `job_analytics`
 
 **IonQ:** devices, jobs, cost
 `ionq_account_check` · `ionq_compare_devices` · `ionq_preflight` · `ionq_devices` · `ionq_submit_job` · `ionq_job_status` · `ionq_job_results` · `estimate_ionq_gates` · `estimate_ionq_cost`
@@ -161,7 +161,7 @@ cloud_snapshot.py   2-hour collector that writes calibration data to Turso
 
 ## Standalone agent (`agent/`)
 
-A self-contained Node.js agent (contributed by [Jack Woehr](https://github.com/jwoehr)) that uses the MCP server without Claude Desktop or any other MCP host. Questions are routed to Core, IBM or IonQ specialist subagents, each running a reason-and-act loop over the same 53 tools. It works with Gemini, Ollama, OpenAI, Anthropic or vLLM, and offers a terminal chat and a `POST /chat` HTTP endpoint. See [`agent/README.md`](agent/README.md) for setup, provider configuration and Docker.
+A self-contained Node.js agent (contributed by [Jack Woehr](https://github.com/jwoehr)) that uses the MCP server without Claude Desktop or any other MCP host. Questions are routed to Core, IBM or IonQ specialist subagents, each running a reason-and-act loop over the same 54 tools. It works with Gemini, Ollama, OpenAI, Anthropic or vLLM, and offers a terminal chat and a `POST /chat` HTTP endpoint. See [`agent/README.md`](agent/README.md) for setup, provider configuration and Docker.
 
 ## Contributing
 

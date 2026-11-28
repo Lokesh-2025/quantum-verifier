@@ -501,6 +501,13 @@ def best_qubits(device_name: str, n: int = 5) -> str:
 
 @mcp.tool()
 @_track_invocation
+def best_connected_qubits(device_name: str, n: int = 5) -> str:
+    """Best group of n qubits that are all linked to each other on the chip, by combined readout and two-qubit error. Uses live calibration with an IBM token, otherwise the latest shared snapshot."""
+    return json.dumps(ibm.best_connected_qubits(device_name, n), indent=2)
+
+
+@mcp.tool()
+@_track_invocation
 def best_qubits_for_reproducibility(device_name: str, n: int = 5, min_history: int = 3) -> str:
     """
     Like best_qubits, but favors STABLE qubits over momentarily-good ones —
