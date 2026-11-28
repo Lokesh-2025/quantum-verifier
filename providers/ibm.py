@@ -545,10 +545,19 @@ def best_qubits(device_name: str, n: int = 5) -> dict:
     if coupling_map is not None:
         edges = list(coupling_map.get_edges())
         connected_pairs = [[a, b] for a, b in edges if a in top_indices and b in top_indices]
-        if len(connected_pairs) < n - 1:
+        undirected = {(min(a, b), max(a, b)) for a, b in connected_pairs}
+        comp = {q: q for q in top_indices}
+
+        def _root(x):
+            while comp[x] != x:
+                x = comp[x]
+            return x
+        for a, b in undirected:
+            comp[_root(a)] = _root(b)
+        if len({_root(q) for q in top_indices}) > 1:
             disconnected_warning = (
                 f"WARNING: the top {n} qubits by score are NOT all connected on "
-                f"{device_name}'s coupling map. Only {len(connected_pairs)} direct links found. "
+                f"{device_name}'s coupling map. Only {len(undirected)} direct link(s) between them. "
                 "Use best_connected_qubits for a group that is linked together."
             )
     return {
@@ -563,34 +572,54 @@ def best_qubits(device_name: str, n: int = 5) -> dict:
 DEAD_LINK_ERROR = 0.5  # a two-qubit gate error at or above this means the coupler is unusable (stored as 1.0)
 
 
-def _grow_connected_region(readout: dict, links: dict, n: int):
-    """Greedy search for n mutually connected qubits with the lowest combined error.
+def _group_cost(group, readout: dict, edge_err: dict):
+    """(score, tree_links, all_links) for a group: readout of its qubits + a minimum spanning tree of the links
+    inside it (the n-1 links a circuit over the group needs). None if the links do not connect the group."""
+    inside = sorted((e, a, b) for (a, b), e in edge_err.items() if a in group and b in group)
+    parent = {q: q for q in group}
 
-    readout: {qubit: readout_error}; links: {(a, b): two-qubit gate error} for usable links.
-    Starts from every qubit, repeatedly adds the neighbor that adds the least error (its own readout plus the
-    cheapest link joining it to the group), and keeps the cheapest region over all starts. Not guaranteed
-    optimal, but always connected and cheap to compute.
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    tree = []
+    for e, a, b in inside:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            tree.append((e, a, b))
+    if len(tree) != len(group) - 1:
+        return None
+    return sum(readout[q] for q in group) + sum(e for e, _, _ in tree), tree, inside
+
+
+def _grow_connected_region(readout: dict, links: dict, n: int, beam_width: int = 24):
+    """Beam search for n mutually connected qubits with the lowest combined error.
+
+    readout: {qubit: readout_error}; links: {(a, b): two-qubit gate error} for usable links (a < b).
+    Returns (score, group, tree, inside) or None. The best group found, not a proof of the global optimum.
     """
-    adj = {}
-    for (a, b), err in links.items():
-        adj.setdefault(a, {})[b] = err
-        adj.setdefault(b, {})[a] = err
-    best = None
-    for start in adj:
-        if start not in readout:
-            continue
-        members, cost = {start}, readout[start]
-        while len(members) < n:
-            options = [(readout[nb] + err, nb) for m in members for nb, err in adj[m].items()
-                       if nb not in members and nb in readout]
-            if not options:
-                break
-            add_cost, nb = min(options)
-            members.add(nb)
-            cost += add_cost
-        if len(members) == n and (best is None or cost < best[0]):
-            best = (cost, members)
-    return best
+    nbrs = {}
+    for a, b in links:
+        nbrs.setdefault(a, set()).add(b)
+        nbrs.setdefault(b, set()).add(a)
+    beam = {frozenset([q]): (readout[q], [], []) for q in readout}
+    beam = dict(sorted(beam.items(), key=lambda kv: kv[1][0])[:beam_width * 4])
+    for _ in range(n - 1):
+        nxt = {}
+        for grp in beam:
+            for c in {x for q in grp for x in nbrs.get(q, ())} - grp:
+                g2 = grp | {c}
+                if g2 not in nxt:
+                    cost = _group_cost(g2, readout, links)
+                    if cost:
+                        nxt[g2] = cost
+        if not nxt:
+            return None
+        beam = dict(sorted(nxt.items(), key=lambda kv: kv[1][0])[:beam_width])
+    group, (score, tree, inside) = min(beam.items(), key=lambda kv: kv[1][0])
+    return score, group, tree, inside
 
 
 def _region_inputs_from_backend(device_name: str):
@@ -636,16 +665,31 @@ def _region_inputs_from_turso(device_name: str):
         "SELECT qubit_index, value, vendor_measured_at FROM qubit_snapshots WHERE device_name = ? "
         "AND property_name = 'readout_error' AND polled_at = ?", (device_name, ro_at))
     link_rows = _run_query(
-        "SELECT qubit1, qubit2, value FROM pair_snapshots WHERE device_name = ? AND property_name = 'gate_error' "
-        "AND gate_name IN ('cx','ecr','cz') AND polled_at = ?", (device_name, pair_at))
+        "SELECT qubit1, qubit2, value, vendor_measured_at FROM pair_snapshots WHERE device_name = ? "
+        "AND property_name = 'gate_error' AND gate_name IN ('cx','ecr','cz') AND polled_at = ?", (device_name, pair_at))
     readout = {int(q): v for q, v, _ in ro_rows if v is not None}
     links = {}
-    for a, b, v in link_rows:
+    for a, b, v, _ in link_rows:
         if v is not None and v < DEAD_LINK_ERROR:
             key = tuple(sorted((int(a), int(b))))
             links[key] = min(v, links.get(key, 1.0))
-    meta = {"source": "snapshot", "calibration_measured_at": str(ro_rows[0][2]), "polled_at": str(pair_at)}
+    meta = {"source": "snapshot", "calibration_measured_at": str(ro_rows[0][2]),
+            "pair_calibration_measured_at": str(link_rows[0][3]), "polled_at": str(pair_at)}
     return readout, links, meta
+
+
+def _epoch_note(meta: dict):
+    """Snapshot readout and pair data are stored separately and can come from different calibrations."""
+    from datetime import datetime as _dt
+    a, b = meta.get("calibration_measured_at"), meta.get("pair_calibration_measured_at")
+    if not a or not b:
+        return None
+    try:
+        gap = abs((_dt.fromisoformat(a) - _dt.fromisoformat(b)).total_seconds()) / 3600
+    except ValueError:
+        return None
+    return (f"readout and pair data come from different calibrations {gap:.1f}h apart; "
+            "use live data (set IBM_QUANTUM_TOKEN) for a consistent view") if gap > 1 else None
 
 
 def best_connected_qubits(device_name: str, n: int = 5) -> dict:
@@ -654,11 +698,11 @@ def best_connected_qubits(device_name: str, n: int = 5) -> dict:
     best_qubits() ranks qubits one by one, so its top picks are often scattered across the chip. This finds a
     connected region instead, which is what a circuit needs without extra routing. Dead couplers (gate error
     >= 0.5) are never used. Uses live calibration when IBM_QUANTUM_TOKEN is set, otherwise the latest snapshot
-    from the shared history database. Greedy search from every starting qubit: connected and cheap, not
-    guaranteed to be the global optimum.
+    from the shared history database. Beam search over connected groups, scored like py-quantum-verifier:
+    the best group found, not a proof of the global optimum.
     """
-    if n < 2:
-        return {"error": "n must be at least 2."}
+    if n < 1:
+        return {"error": "n must be at least 1."}
     meta = None
     if (_token_override.get() or os.getenv("IBM_QUANTUM_TOKEN")):
         try:
@@ -674,18 +718,21 @@ def best_connected_qubits(device_name: str, n: int = 5) -> dict:
             readout, links, meta = _region_inputs_from_turso(device_name)
         except Exception as e:
             return {"error": f"No data available for {device_name}: {e}"}
+    readout = {q: e for q, e in readout.items() if q is not None}
     result = _grow_connected_region(readout, links, n)
     if result is None:
         return {"error": f"No connected group of {n} qubits found on {device_name} with usable links."}
-    cost, members = result
-    inside = sorted([[a, b, round(err, 5)] for (a, b), err in links.items() if a in members and b in members])
+    score, group, tree, inside = result
     return {
-        "device": device_name, "n": n, "qubits": sorted(members),
-        "links_inside_group": inside,
-        "readout_errors": {q: round(readout[q], 5) for q in sorted(members)},
-        "combined_score": round(cost, 5),
-        "scoring": "sum of readout errors + two-qubit error of the cheapest links joining the group (lower = better)",
-        "data": {**meta, "note": fallback_note},
+        "device": device_name, "n": n, "qubits": sorted(group),
+        "links": [[a, b] for _, a, b in sorted(tree)],
+        "links_error": {f"{a}-{b}": round(e, 5) for e, a, b in tree},
+        "all_links_inside_group": [[a, b] for _, a, b in inside],
+        "readout_errors": {q: round(readout[q], 5) for q in sorted(group)},
+        "score": round(score, 6),
+        "scoring": "sum(readout_error) + two-qubit error of the n-1 links needed (lower = better); "
+                   "beam search (width 24), best group found",
+        "calibration": {**meta, "note": "; ".join(x for x in (fallback_note, _epoch_note(meta)) if x) or None},
     }
 
 
