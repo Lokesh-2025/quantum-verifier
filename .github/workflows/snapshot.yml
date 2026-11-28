@@ -5,8 +5,15 @@ on:
     # Every 2 hours. Turso is the single source of truth (no CSV commits,
     # no laptop dependency).
     - cron: '0 */2 * * *'
-  # Allow a manual run from the GitHub Actions tab to test without waiting
+  # Allow a manual run from the GitHub Actions tab to test without waiting.
+  # An external timer (cron-job.org) also triggers this every 2 hours, because
+  # GitHub's own schedule runs 6-10 hours apart under load.
   workflow_dispatch:
+
+# Never run two collectors at once (GitHub schedule + external timer can overlap).
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
 
 permissions:
   contents: read
