@@ -596,7 +596,7 @@ def best_qubits_for_reproducibility(device_name: str, n: int = 5, min_history: i
     for q in base["best_qubits"]:
         qi = q["qubit"]
         t1_history = history.get(qi, [])
-        if len(t1_history) >= min_history and _stats.mean(t1_history) > 0:
+        if len(t1_history) >= max(min_history, 2) and _stats.mean(t1_history) > 0:
             cv = _stats.stdev(t1_history) / _stats.mean(t1_history)
             volatility_penalty = cv
             low_confidence = False
@@ -719,7 +719,12 @@ def device_history(device_name: str, days: int = 7) -> dict:
 
 def device_profile(device_name: str) -> dict:
     """Complete hardware profile from the most recent snapshot (shared Turso database)."""
-    rows = _run_query("SELECT * FROM device_snapshots WHERE name = ? ORDER BY ts DESC LIMIT 1", (device_name,))
+    # Prefer the latest full snapshot: the collector also writes sparse
+    # queue-poll rows (no calibration time or hardware fields) between runs.
+    rows = _run_query("SELECT * FROM device_snapshots WHERE name = ? AND last_calibration_dt IS NOT NULL "
+                      "ORDER BY ts DESC LIMIT 1", (device_name,))
+    if not rows:
+        rows = _run_query("SELECT * FROM device_snapshots WHERE name = ? ORDER BY ts DESC LIMIT 1", (device_name,))
     if not rows:
         return {"error": f"No snapshot found for '{device_name}'. Call list_devices first."}
     cols = _remote_columns("device_snapshots")
