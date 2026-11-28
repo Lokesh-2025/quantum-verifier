@@ -111,7 +111,13 @@ def topology_check(circuit: QuantumCircuit, provider: str) -> dict:
 
 
 # ---------------------------------------------------------------- step 3
-GATE_INFLATION_MAX_RATIO = 8.0
+# Total-gate limit. Measured 2026-11-27 over 22 correct circuits on IonQ forte-1 and
+# IBM ibm_fez: a plain cx circuit naturally compiles to 8-13x its logical gate count on
+# IonQ (each cx -> 1 zz plus ~12 native gpi/gpi2 single-qubit gates), so the old 8.0 limit
+# blocked correct GHZ/Bell circuits. The real rzz bug was ~41x (1 -> 2 two-qubit + 39
+# single-qubit). 20 sits above every correct circuit measured and well below the bug;
+# the two-qubit check below, not this one, is what catches the rzz bug itself.
+GATE_INFLATION_MAX_RATIO = 20.0
 TWO_QUBIT_GATE_INFLATION_MAX_RATIO = 1.5
 
 # Fixed-angle native two-qubit gates (cz, cx, ecr) cannot directly implement

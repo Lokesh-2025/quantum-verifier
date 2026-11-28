@@ -431,3 +431,40 @@ def test_control_experiment_refuses_circuit_with_no_entanglement():
     result = ce.falsify(single_qubit_only, provider="ionq", target_device="simulator", shots=256)
     assert "error" in result
     assert "No entangling gates" in result["error"]
+
+
+def test_gate_synthesis_check_does_not_block_normal_ionq_single_qubit_overhead():
+    """A lone cx compiles on IonQ to 1 native zz plus ~12 native single-qubit gates
+    (13x total, measured on real forte-1 transpiles). The two-qubit count is 1:1, so
+    this is correct output, not a missing equivalence."""
+    from core.verifier import gate_synthesis_check
+    logical = QuantumCircuit(2, 2)
+    logical.cx(0, 1)
+    logical.measure(0, 0); logical.measure(1, 1)
+
+    transpiled = QuantumCircuit(2, 2)
+    for i in range(12):
+        transpiled.rx(0.1, i % 2)  # stand-in for gpi/gpi2
+    transpiled.rzz(0.3, 0, 1)
+    transpiled.measure(0, 0); transpiled.measure(1, 1)
+
+    assert gate_synthesis_check(logical, transpiled)["passed"] is True
+
+
+def test_gate_synthesis_check_still_blocks_a_single_qubit_explosion_with_clean_two_qubit_count():
+    """Total-gate limit still works as a backstop: 1 logical gate -> 40 native
+    single-qubit gates with a clean 1:1 two-qubit count must still be caught."""
+    from core.verifier import gate_synthesis_check
+    logical = QuantumCircuit(2, 2)
+    logical.cx(0, 1)
+    logical.measure(0, 0); logical.measure(1, 1)
+
+    transpiled = QuantumCircuit(2, 2)
+    for i in range(40):
+        transpiled.rx(0.1, i % 2)
+    transpiled.rzz(0.3, 0, 1)
+    transpiled.measure(0, 0); transpiled.measure(1, 1)
+
+    result = gate_synthesis_check(logical, transpiled)
+    assert result["passed"] is False
+    assert any(v["check"] == "total_gate_inflation" for v in result["violations"])
