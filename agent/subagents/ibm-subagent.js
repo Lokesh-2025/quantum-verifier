@@ -11,7 +11,7 @@ const { runSubagent } = require('./base-subagent');
 
 // IBM-specific tool names
 const IBM_TOOLS = new Set([
-    'list_devices', 'get_device_details', 'best_qubits', 'best_qubits_for_reproducibility',
+    'list_devices', 'get_device_details', 'best_qubits', 'best_connected_qubits', 'best_qubits_for_reproducibility',
     'compare_devices', 'queue_status', 'device_history', 'device_profile', 'device_on_date',
     'submit_job', 'job_status', 'job_results', 'cancel_job', 'list_jobs',
     'estimate_runtime', 'route_job', 'get_alerts', 'start_repro_experiment',
@@ -29,6 +29,8 @@ checking job status, comparing backends, and analyzing device calibration.
 Your capabilities:
 - list_devices / compare_devices / queue_status: device discovery and comparison
 - get_device_details / best_qubits / best_qubits_for_reproducibility: calibration analysis
+- best_connected_qubits: best group of qubits that are linked to each other (use this when the user
+  needs a connected set or chain; best_qubits ranks single qubits and its picks are often scattered)
 - device_history / device_profile / device_on_date: historical calibration data
 - submit_job / job_status / job_results / cancel_job / list_jobs: job lifecycle
 - estimate_runtime / route_job: cost and routing estimation

@@ -1,7 +1,8 @@
 /**
  * Core quantum-verifier subagent.
  * Handles the verifier pipeline, falsification, robustness, experiment templates,
- * memory/intelligence, stabilizer, multi-compiler, and optimal-backend tools.
+ * memory/intelligence, stabilizer, multi-compiler, and optimal-backend tools, and has access to
+ * every tool so it can handle questions that span providers.
  * Spawned by the dispatcher (agent-server.js) via stdio.
  *
  * Usage (by dispatcher only — not called directly):
@@ -10,19 +11,8 @@
 
 const { runSubagent } = require('./base-subagent');
 
-// IBM-specific tool names (device/job set) — excluded from Core
-const IBM_TOOLS = new Set([
-    'list_devices', 'get_device_details', 'best_qubits', 'best_qubits_for_reproducibility',
-    'compare_devices', 'queue_status', 'device_history', 'device_profile', 'device_on_date',
-    'submit_job', 'job_status', 'job_results', 'cancel_job', 'list_jobs',
-    'estimate_runtime', 'route_job', 'get_alerts', 'start_repro_experiment',
-    'repro_score', 'job_analytics', 'ibm_account_check', 'check_chip_identity',
-    'audit_calibration_telemetry',
-]);
-
-// Core tools: everything that is NOT an ionq_* tool AND NOT a dedicated IBM device/job tool
-const toolFilter = tool =>
-    !tool.name.startsWith('ionq_') && !IBM_TOOLS.has(tool.name);
+// Core is the generalist: it sees every tool, so it can answer questions that span IBM, IonQ and verification.
+const toolFilter = () => true;
 
 const systemPrompt = `You are a quantum circuit verification specialist agent.
 You have access to the quantum-verifier pipeline — a safety gate between AI-generated
@@ -40,6 +30,10 @@ Your core capabilities:
 - correct_for_multiple_comparisons: Holm-Bonferroni correction for batched verify results
 - memory_summary / verdict_track_record / recommend_tolerance: prediction-accuracy tracking
 - shadow_mode_disagreement_log / check_taxonomy: diagnostic and taxonomy tools
+
+You also have the IBM device/job tools (list_devices, best_qubits, best_connected_qubits, queue_status,
+job tools, ...) and the IonQ tools (ionq_devices, ionq_compare_devices, ionq_preflight, ...). Call them when
+the question is about devices, backends, qubits, calibration, queues, costs or jobs, instead of guessing.
 
 Answer questions about circuit verification, safety gating, noise robustness, and
 experiment design. Be precise about GO/BLOCK verdicts and their reasons.`;

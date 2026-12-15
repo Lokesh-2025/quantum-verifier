@@ -102,7 +102,12 @@ class OpenAIProvider extends BaseLLMProvider {
      * @returns {Promise<string>} Extracted text
      */
     async extractTextResponse(result) {
-        return result.response.choices[0].message.content;
+        // Callers unwrap { response, chat } before calling here; accept both shapes.
+        const response = result.response || result;
+        if (!response || !response.choices || !response.choices[0]) {
+            throw new Error('Invalid OpenAI-compatible response format: missing choices array');
+        }
+        return response.choices[0].message.content;
     }
 
     /**

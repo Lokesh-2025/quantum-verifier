@@ -77,7 +77,11 @@ Reply with ONLY one of these JSON objects — nothing else:
 { "domain": "IBM" }
 { "domain": "IonQ" }
 
-If the question spans multiple domains, prefer Core. If unsure, default to Core.`;
+Verifying, checking or analysing a circuit or claim (verify_experiment, falsify_claim, robust circuit, stabilizer)
+always belongs to Core, even when a provider such as IonQ or IBM is named.
+Core can use every tool, so it is the safe choice for anything that is not clearly about one provider.
+Choose IBM or IonQ only when the question is clearly about that one provider's devices, qubits, queue or jobs.
+If the question spans multiple domains or names no provider, choose Core. If unsure, default to Core.`;
 
     const sendResult = await llmProvider.sendMessage(chat, prompt);
     const text = await llmProvider.extractTextResponse(sendResult.response || sendResult);

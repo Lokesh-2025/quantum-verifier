@@ -274,13 +274,28 @@ chat.js ──── HTTP POST /chat ──── agent-server.js (dispatcher, p
 
 | Subagent | Tools | Notes |
 | ---------- | ------- | ------- |
-| **Core** | `verify_experiment`, `falsify_claim`, `find_robust_circuit`, `correct_for_multiple_comparisons`, `check_taxonomy`, `shadow_mode_disagreement_log`, `run_ghz_parity_check`, `run_graph_coloring_search`, `verify_stabilizer_circuit`, `verify_stabilizer_hardware_result`, `find_optimal_backend`, `diff_compilers`, `memory_summary`, `verdict_track_record`, `recommend_tolerance`, `ionq_sync_memory_for_job` | The verifier pipeline; routes questions spanning multiple domains |
-| **IBM** | `list_devices`, `get_device_details`, `best_qubits`, `best_qubits_for_reproducibility`, `compare_devices`, `queue_status`, `device_history`, `device_profile`, `device_on_date`, `submit_job`, `job_status`, `job_results`, `cancel_job`, `list_jobs`, `estimate_runtime`, `route_job`, `get_alerts`, `start_repro_experiment`, `repro_score`, `job_analytics`, `ibm_account_check`, `check_chip_identity`, `audit_calibration_telemetry` | IBM device intelligence and job lifecycle |
+| **Core** | Every tool (verification pipeline, IBM and IonQ tools) | The generalist: circuit verification, and any question that spans providers or names none |
+| **IBM** | `list_devices`, `get_device_details`, `best_qubits`, `best_connected_qubits`, `best_qubits_for_reproducibility`, `compare_devices`, `queue_status`, `device_history`, `device_profile`, `device_on_date`, `submit_job`, `job_status`, `job_results`, `cancel_job`, `list_jobs`, `estimate_runtime`, `route_job`, `get_alerts`, `start_repro_experiment`, `repro_score`, `job_analytics`, `ibm_account_check`, `check_chip_identity`, `audit_calibration_telemetry` | IBM device intelligence and job lifecycle |
 | **IonQ** | `ionq_devices`, `ionq_compare_devices`, `ionq_account_check`, `ionq_preflight`, `ionq_submit_job`, `ionq_job_status`, `ionq_job_results`, `estimate_ionq_gates`, `estimate_ionq_cost`, `ionq_sync_memory_for_job` | IonQ trapped-ion hardware |
+
+#### How questions are routed
+
+The dispatcher asks the LLM to pick **one** subagent, and that subagent answers the whole question.
+
+- Questions clearly about one provider's devices, qubits, queue or jobs go to **IBM** or **IonQ**. Each sees only its own tools, so it is faster.
+- Verifying, checking or analysing a circuit or claim goes to **Core**, even when IBM or IonQ is named. Core owns `verify_experiment` and `falsify_claim`.
+- Anything that spans providers, names none, or is plain conversation goes to **Core**, which can use every tool.
+
+Routing is an LLM judgment, so a weaker model routes less reliably.
 
 ---
 
 ## Configuration
+
+> **Where the IBM and IonQ keys live.** The agent never reads `IBM_QUANTUM_TOKEN` or `IONQ_API_KEY`. The MCP server
+> process (`mcp_server.py`) loads them from the repository's root `.env`. The agent's `.env` only needs the key for
+> the LLM provider and `QUANTUM_MCP_SERVER_URI`.
+
 
 ### Basic Configuration
 
@@ -413,8 +428,13 @@ Leave `QISKIT_CODE_MODEL` unset to disable this feature. Use `/nolocal` in the c
 | ---------- | ---------- | --------- | ------------- |
 | `OPENAI_API_KEY` | Yes | — | OpenAI API key |
 | `OPENAI_MODEL` | Yes | — | Model name (e.g. `gpt-4o`) |
-| `OPENAI_BASE_URL` | No | OpenAI default | For compatible APIs |
+| `OPENAI_BASE_URL` | No | OpenAI default | For OpenAI-compatible APIs such as OpenRouter. Leave it unset (or commented out) to use OpenAI itself |
 | `OPENAI_TEMPERATURE` | No | `0.7` | Generation temperature |
+
+> **Choosing a model.** The agent sends the full tool list to the model on every step, so a small local model
+> (for example an 8B model on a laptop) or a free shared model can take longer than `SUBAGENT_TIMEOUT_MS`
+> and the request fails with `status 500` / `Core subagent timed out`. Use a fast hosted model for interactive
+> use, or raise `SUBAGENT_TIMEOUT_MS`.
 
 ### Anthropic Variables
 

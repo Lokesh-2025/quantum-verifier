@@ -64,6 +64,37 @@ async function callTool(mcpClient, toolName, toolArguments) {
 }
 
 /**
+ * Return the first complete top-level {...} object in text (string-aware), or null.
+ * Lets the loop cope with a model that emits several actions in one reply: it runs the first, then asks again.
+ */
+function firstJsonObject(text) {
+    const start = text.indexOf('{');
+    if (start === -1) return null;
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < text.length; i++) {
+        const c = text[i];
+        if (inStr) {
+            if (esc) esc = false;
+            else if (c === '\\') esc = true;
+            else if (c === '"') inStr = false;
+        } else if (c === '"') inStr = true;
+        else if (c === '{') depth++;
+        else if (c === '}' && --depth === 0) return text.substring(start, i + 1);
+    }
+    return null;
+}
+
+/**
+ * Pull the answer text out of a malformed { "action": "answer", "finalAnswer": "..." } reply
+ * (e.g. a model that forgot the closing brace). Returns null if there is nothing to salvage.
+ */
+function salvageFinalAnswer(text) {
+    const m = text.match(/"finalAnswer"\s*:\s*"([\s\S]*?)"\s*\}?\s*$/);
+    if (!m) return null;
+    try { return JSON.parse(`"${m[1]}"`); } catch { return m[1].replace(/\\n/g, '\n'); }
+}
+
+/**
  * Run a ReAct loop for a subagent.
  *
  * @param {object}   llmProvider    - LLM provider instance
@@ -119,9 +150,13 @@ ${modelCallLine}
             const end   = textResponse.lastIndexOf('}');
             if (start !== -1 && end > start) {
                 try { action = JSON.parse(textResponse.substring(start, end + 1)); }
-                catch { finalAnswer = textResponse; break; }
+                catch {
+                    const first = firstJsonObject(textResponse);
+                    try { action = JSON.parse(first); }
+                    catch { finalAnswer = salvageFinalAnswer(textResponse) || textResponse; break; }
+                }
             } else {
-                finalAnswer = textResponse;
+                finalAnswer = salvageFinalAnswer(textResponse) || textResponse;
                 break;
             }
         }
