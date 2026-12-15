@@ -59,6 +59,26 @@ def _total_variation_distance(p: dict, q: dict) -> float:
     return 0.5 * sum(abs(p.get(k, 0.0) - q.get(k, 0.0)) for k in keys)
 
 
+def _single_qubit_entropies(statevector) -> list:
+    """
+    Entanglement entropy (in bits) of each qubit against all the others, from the exact statevector.
+
+    The half-bipartition entropy only sees entanglement that crosses one fixed cut (qubits 0..n/2-1 vs the
+    rest), so it reads 0 for a circuit made of Bell pairs that each sit inside one half. Looking at every
+    qubit individually catches those. Costs O(2^n) per qubit (no full density matrix).
+    """
+    import numpy as np
+    n = int(np.log2(len(statevector.data)))
+    psi = np.asarray(statevector.data).reshape([2] * n)
+    out = []
+    for q in range(n):
+        m = np.moveaxis(psi, n - 1 - q, 0).reshape(2, -1)  # qiskit is little-endian: qubit q is axis n-1-q
+        evals = np.linalg.eigvalsh(m @ m.conj().T)
+        evals = evals[evals > 1e-12]
+        out.append(float(-(evals * np.log2(evals)).sum()))
+    return out
+
+
 def classical_reduction_check(circuit: QuantumCircuit) -> dict:
     clifford = is_clifford_circuit(circuit)
     if clifford["is_clifford"]:
@@ -97,7 +117,10 @@ def classical_reduction_check(circuit: QuantumCircuit) -> dict:
     n = circuit.num_qubits
     half = n // 2
     ent = float(entropy(partial_trace(cudaq_sv, list(range(half, n))))) if half else 0.0
-    low_entanglement = ent < LOW_ENTANGLEMENT_ENTROPY_THRESHOLD
+    single = _single_qubit_entropies(cudaq_sv)
+    max_single = max(single) if single else 0.0
+    # Low only if NOTHING is entangled: neither across the half cut nor for any individual qubit.
+    low_entanglement = max(ent, max_single) < LOW_ENTANGLEMENT_ENTROPY_THRESHOLD
 
     return {
         "applicable": True, "method": "cudaq_exact_statevector",
@@ -108,6 +131,7 @@ def classical_reduction_check(circuit: QuantumCircuit) -> dict:
             "significant_disagreement": bool(tvd > DISAGREEMENT_TVD_THRESHOLD),
         },
         "entanglement_entropy_half_bipartition": round(ent, 4),
+        "max_single_qubit_entanglement_entropy": round(max_single, 4),
         "low_entanglement": bool(low_entanglement),
         "note": (
             f"Exact classical simulation succeeded on cudaq's '{select_target()}' target "
@@ -117,5 +141,8 @@ def classical_reduction_check(circuit: QuantumCircuit) -> dict:
                "this circuit's final state is close to a product state; worth checking "
                "whether the entangling gates present are doing anything for this circuit's claim."
                if low_entanglement else "")
+            + (f" No entanglement crosses the fixed half-way cut, but individual qubits are entangled with "
+               f"others (up to {max_single:.2f} bits) -- the entangled pairs sit on the same side of the cut."
+               if (ent < LOW_ENTANGLEMENT_ENTROPY_THRESHOLD <= max_single) else "")
         ),
     }

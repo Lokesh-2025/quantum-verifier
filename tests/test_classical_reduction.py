@@ -101,3 +101,42 @@ def test_result_is_json_serializable():
     qc.measure([0, 1], [0, 1])
     result = classical_reduction_check(qc)
     json.dumps(result)  # raises TypeError if anything isn't JSON-serializable
+
+
+def test_pairs_inside_one_half_are_not_reported_as_unentangled():
+    """
+    Four separate Bell pairs, each pair inside one half (0,1)(2,3)(4,5)(6,7), plus a non-Clifford rotation.
+    The fixed half cut sees nothing cross it (entropy 0), but every qubit is maximally entangled with its
+    partner. The check must not call this a product state.
+    """
+    qc = QuantumCircuit(8, 8)
+    for i in range(0, 8, 2):
+        qc.h(i)
+        qc.cx(i, i + 1)
+        qc.rz(0.3, i)
+    qc.measure(range(8), range(8))
+    result = classical_reduction_check(qc)
+    assert result["entanglement_entropy_half_bipartition"] == pytest.approx(0.0, abs=1e-6)
+    assert result["max_single_qubit_entanglement_entropy"] == pytest.approx(1.0, abs=1e-6)
+    assert result["low_entanglement"] is False
+    assert "same side of the cut" in result["note"]
+
+
+def test_product_state_has_zero_single_qubit_entropy():
+    qc = QuantumCircuit(2, 2)
+    qc.rx(0.4, 0)
+    qc.ry(0.2, 1)
+    qc.measure([0, 1], [0, 1])
+    result = classical_reduction_check(qc)
+    assert result["max_single_qubit_entanglement_entropy"] == pytest.approx(0.0, abs=1e-6)
+    assert result["low_entanglement"] is True
+
+
+def test_bell_pair_single_qubit_entropy_is_one_bit():
+    qc = QuantumCircuit(2, 2)
+    qc.h(0)
+    qc.rz(0.3, 0)
+    qc.cx(0, 1)
+    qc.measure([0, 1], [0, 1])
+    result = classical_reduction_check(qc)
+    assert result["max_single_qubit_entanglement_entropy"] == pytest.approx(1.0, abs=1e-6)
